@@ -138,34 +138,34 @@ logs/
 
 | # | 问题 | 文件 | 影响 | 状态 | Commit |
 |---|------|------|------|------|--------|
-| 1 | 止损公式偏差 100 倍：`signal_price * (1 - ratio/100)` 导致 0.5% 就触发，而非 50% | `position_manager.py:64` | 风控完全失效 | ⬜ 待修复 | — |
-| 2 | sync/async 不匹配：`ClobClient` 是同步 API，但所有方法用 `await` 调用，运行时 TypeError | `trader.py` | 交易功能无法运行 | ⬜ 待修复 | — |
-| 3 | 每日亏损限制未实现：`daily_loss_limit` 只在 config 中定义，代码中无任何检查或执行逻辑 | `main.py`, `position_manager.py` | 风控缺失 | ⬜ 待修复 | — |
+| 1 | 止损公式偏差 100 倍：`signal_price * (1 - ratio/100)` 导致 0.5% 就触发，而非 50% | `position_manager.py:64` | 风控完全失效 | ✅ 已修复 | `5042daa` |
+| 2 | sync/async 不匹配：`ClobClient` 是同步 API，但所有方法用 `await` 调用，运行时 TypeError | `trader.py` | 交易功能无法运行 | ✅ 已修复 | `8ee9d62` |
+| 3 | 每日亏损限制未实现：`daily_loss_limit` 只在 config 中定义，代码中无任何检查或执行逻辑 | `main.py`, `position_manager.py` | 风控缺失 | ✅ 已修复 | `d1b7065` |
 
 ### P1 — 严重问题（会导致崩溃或资源泄漏）
 
 | # | 问题 | 文件 | 影响 | 状态 | Commit |
 |---|------|------|------|------|--------|
-| 4 | `display_task` 关闭时未取消，`finally` 块只取消了 `market_scan_task` | `main.py:290-295` | 进程无法正常退出 | ⬜ 待修复 | — |
-| 5 | 时区处理 bug：`datetime.now(end_time.tzinfo)` 当 tzinfo=None 时抛 TypeError | `market_scanner.py:88` | 市场扫描崩溃 | ⬜ 待修复 | — |
-| 6 | 所有 API 调用无超时保护，无订单状态确认轮询 | `trader.py` | API 挂起导致整个 bot 冻结 | ⬜ 待修复 | — |
+| 4 | `display_task` 关闭时未取消，`finally` 块只取消了 `market_scan_task` | `main.py:290-295` | 进程无法正常退出 | ✅ 已修复 | `97fd8ee` |
+| 5 | 时区处理 bug：`datetime.now(end_time.tzinfo)` 当 tzinfo=None 时抛 TypeError | `market_scanner.py:88` | 市场扫描崩溃 | ✅ 已修复 | `97fd8ee` |
+| 6 | 所有 API 调用无超时保护，无订单状态确认轮询 | `trader.py` | API 挂起导致整个 bot 冻结 | ✅ 已修复 | `8ee9d62` |
 
 ### P2 — 中等问题（影响准确性或性能）
 
 | # | 问题 | 文件 | 影响 | 状态 | Commit |
 |---|------|------|------|------|--------|
-| 7 | 时间源不一致：trade_history 用 Binance 时间戳，cooldown 用 `time.time()` | `signal_detector.py` | 信号窗口计算偏差 | ⬜ 待修复 | — |
-| 8 | YES token 假设：`tokens[0]` 不一定是 YES token | `market_scanner.py:113` | 可能买错方向 | ⬜ 待修复 | — |
-| 9 | aiohttp Session 未复用：每次 API 调用创建新 session | `market_scanner.py` | 性能浪费 | ⬜ 待修复 | — |
-| 10 | 市场时间窗口过宽：`0 < time_diff < 600` 包含即将到期的市场 | `market_scanner.py:92` | 来不及交易 | ⬜ 待修复 | — |
+| 7 | 时间源不一致：trade_history 用 Binance 时间戳，cooldown 用 `time.time()` | `signal_detector.py` | 信号窗口计算偏差 | ✅ 已修复 | `909a3c8` |
+| 8 | YES token 假设：`tokens[0]` 不一定是 YES token | `market_scanner.py:113` | 可能买错方向 | ✅ 已修复 | `909a3c8` |
+| 9 | aiohttp Session 未复用：每次 API 调用创建新 session | `market_scanner.py` | 性能浪费 | ✅ 已修复 | `909a3c8` |
+| 10 | 市场时间窗口过宽：`0 < time_diff < 600` 包含即将到期的市场 | `market_scanner.py:92` | 来不及交易 | ✅ 已修复 | `909a3c8` |
 
 ### P3 — 改进项（提升质量）
 
 | # | 问题 | 文件 | 影响 | 状态 | Commit |
 |---|------|------|------|------|--------|
-| 11 | 信号方向判断脆弱：仅比较首尾价格，应使用 VWAP | `signal_detector.py` | 方向判断不准 | ⬜ 待修复 | — |
-| 12 | 缺少时间退出策略：市场到期前应强制平仓 | `position_manager.py` | 到期风险 | ⬜ 待修复 | — |
-| 13 | PositionManager 无并发保护：多 async 上下文读写 positions 字典 | `position_manager.py` | 潜在竞态条件 | ⬜ 待修复 | — |
+| 11 | 信号方向判断脆弱：仅比较首尾价格，应使用 VWAP | `signal_detector.py` | 方向判断不准 | ✅ 已修复 | `1b5baa0` |
+| 12 | 缺少时间退出策略：市场到期前应强制平仓 | `position_manager.py` | 到期风险 | ✅ 已修复 | `1b5baa0` |
+| 13 | PositionManager 无并发保护：多 async 上下文读写 positions 字典 | `position_manager.py` | 潜在竞态条件 | ✅ 已修复 | `1b5baa0` |
 
 ---
 
