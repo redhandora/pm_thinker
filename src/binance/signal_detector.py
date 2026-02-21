@@ -1,7 +1,6 @@
 """Signal detection module for volume breakout patterns."""
 from collections import deque
 from typing import Optional, Dict, Any
-import time
 from loguru import logger
 
 
@@ -32,9 +31,10 @@ class SignalDetector:
         self.trade_history = deque(maxlen=lookback_seconds * 10)  # ~10 trades/sec
         self.recent_trades = deque(maxlen=trigger_window * 10)
 
-        # Last signal time (to prevent duplicate signals)
-        self.last_signal_time = 0
+        # Last signal time — uses Binance server timestamps for consistency
+        self.last_signal_time = 0.0
         self.signal_cooldown = 10  # seconds
+        self._latest_trade_time = 0.0  # Track latest Binance timestamp
 
     def process_trade(self, trade_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Process incoming trade data and check for signals.
@@ -63,10 +63,10 @@ class SignalDetector:
 
             self.trade_history.append(trade)
             self.recent_trades.append(trade)
+            self._latest_trade_time = timestamp
 
-            # Clean old trades from recent buffer
-            current_time = time.time()
-            while self.recent_trades and (current_time - self.recent_trades[0]['time']) > self.trigger_window:
+            # Clean old trades from recent buffer using Binance timestamps
+            while self.recent_trades and (timestamp - self.recent_trades[0]['time']) > self.trigger_window:
                 self.recent_trades.popleft()
 
             # Check for signal
@@ -86,9 +86,8 @@ class SignalDetector:
         if len(self.trade_history) < self.lookback_seconds or len(self.recent_trades) < 3:
             return None
 
-        # Cooldown check
-        current_time = time.time()
-        if current_time - self.last_signal_time < self.signal_cooldown:
+        # Cooldown check (using Binance server time)
+        if self._latest_trade_time - self.last_signal_time < self.signal_cooldown:
             return None
 
         # Calculate baseline average volume (per second)
@@ -121,14 +120,14 @@ class SignalDetector:
             last_price = prices[-1]
             direction = "BULLISH" if last_price > first_price else "BEARISH"
 
-            self.last_signal_time = current_time
+            self.last_signal_time = self._latest_trade_time
 
             signal = {
                 'signal': direction,
                 'volume_ratio': volume_ratio,
                 'price_change': price_change,
                 'current_price': last_price,
-                'timestamp': current_time,
+                'timestamp': self._latest_trade_time,
                 'strength': volume_ratio * price_change  # Combined strength metric
             }
 
@@ -147,4 +146,5 @@ class SignalDetector:
         """Reset detector state."""
         self.trade_history.clear()
         self.recent_trades.clear()
-        self.last_signal_time = 0
+        self.last_signal_time = 0.0
+        self._latest_trade_time = 0.0

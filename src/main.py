@@ -303,6 +303,7 @@ class ArbitrageBot:
                 display_task.cancel()
             market_scan_task.cancel()
             await ws_client.disconnect()
+            await self.scanner.close()
 
             logger.info("Bot stopped")
             logger.info(f"Final metrics: {self.metrics.to_dict()}")

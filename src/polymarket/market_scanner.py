@@ -1,73 +1,73 @@
 """Polymarket market scanner for BTC 5-minute prediction markets."""
 import aiohttp
-from typing import Optional, Dict, Any
-from datetime import datetime, timedelta, timezone
+from typing import Optional, Dict, Any, List
+from datetime import datetime, timezone
 from loguru import logger
+
+# Minimum seconds before market end to consider it tradeable
+MIN_TIME_REMAINING = 60
 
 
 class PolymarketScanner:
     """Scanner for finding active BTC 5-minute prediction markets."""
 
     def __init__(self):
-        """Initialize market scanner."""
         self.api_base = "https://clob.polymarket.com"
         self.gamma_api = "https://gamma-api.polymarket.com"
         self.current_market = None
-        self.last_scan_time = 0
-        self.scan_interval = 30  # seconds
+        self._session: Optional[aiohttp.ClientSession] = None
+
+    async def _get_session(self) -> aiohttp.ClientSession:
+        """Get or create a reusable aiohttp session."""
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession()
+        return self._session
+
+    async def close(self):
+        """Close the HTTP session."""
+        if self._session and not self._session.closed:
+            await self._session.close()
 
     async def find_btc_5min_market(self) -> Optional[Dict[str, Any]]:
-        """Find currently active BTC 5-minute prediction market.
-
-        Returns:
-            Market information dict or None if not found
-        """
+        """Find currently active BTC 5-minute prediction market."""
         try:
-            async with aiohttp.ClientSession() as session:
-                # Search for active markets
-                url = f"{self.gamma_api}/markets"
-                params = {
-                    "active": "true",
-                    "closed": "false",
-                    "limit": 100
-                }
+            session = await self._get_session()
 
-                async with session.get(url, params=params) as resp:
-                    if resp.status != 200:
-                        logger.error(f"Failed to fetch markets: {resp.status}")
-                        return None
+            url = f"{self.gamma_api}/markets"
+            params = {
+                "active": "true",
+                "closed": "false",
+                "limit": 100
+            }
 
-                    markets = await resp.json()
+            async with session.get(url, params=params) as resp:
+                if resp.status != 200:
+                    logger.error(f"Failed to fetch markets: {resp.status}")
+                    return None
 
-                # Filter for BTC 5-minute markets
-                for market in markets:
-                    if self._is_btc_5min_market(market):
-                        market_info = self._extract_market_info(market)
-                        if market_info:
-                            logger.info(
-                                f"Found BTC 5min market: {market_info['question']} | "
-                                f"Price: {market_info['current_price']:.4f} | "
-                                f"Ends: {market_info['end_time']}"
-                            )
-                            self.current_market = market_info
-                            return market_info
+                markets = await resp.json()
 
-                logger.warning("No active BTC 5-minute market found")
-                return None
+            for market in markets:
+                if self._is_btc_5min_market(market):
+                    market_info = self._extract_market_info(market)
+                    if market_info:
+                        logger.info(
+                            f"Found BTC 5min market: {market_info['question']} | "
+                            f"Price: {market_info['current_price']:.4f} | "
+                            f"Ends: {market_info['end_time']}"
+                        )
+                        self.current_market = market_info
+                        return market_info
+
+            logger.warning("No active BTC 5-minute market found")
+            return None
 
         except Exception as e:
             logger.error(f"Error scanning markets: {e}")
             return None
 
     def _is_btc_5min_market(self, market: Dict[str, Any]) -> bool:
-        """Check if market is a BTC 5-minute prediction market.
-
-        Args:
-            market: Market data from API
-
-        Returns:
-            True if this is a BTC 5-minute market
-        """
+        """Check if market is a BTC 5-minute prediction market."""
         try:
             question = market.get('question', '').lower()
 
@@ -76,10 +76,11 @@ class PolymarketScanner:
                 return False
 
             # Check for price prediction keywords
-            if 'price' not in question and 'above' not in question and 'below' not in question:
+            price_keywords = ('price', 'above', 'below', 'reach', 'hit', 'over', 'under')
+            if not any(kw in question for kw in price_keywords):
                 return False
 
-            # Check end time (should be within next 10 minutes)
+            # Check end time
             end_date_str = market.get('end_date_iso')
             if not end_date_str:
                 return False
@@ -88,29 +89,37 @@ class PolymarketScanner:
             now = datetime.now(timezone.utc)
             time_diff = (end_time - now).total_seconds()
 
-            # Market should end in 0-10 minutes
-            return 0 < time_diff < 600
+            # Must have at least MIN_TIME_REMAINING seconds left, and end within 10 minutes
+            return MIN_TIME_REMAINING < time_diff < 600
 
         except Exception as e:
             logger.debug(f"Error checking market: {e}")
             return False
 
-    def _extract_market_info(self, market: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """Extract relevant information from market data.
+    @staticmethod
+    def _find_yes_token(tokens: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """Find the YES token from a list of market tokens.
 
-        Args:
-            market: Raw market data
-
-        Returns:
-            Processed market information
+        Searches by outcome field first, falls back to first token.
         """
+        for token in tokens:
+            outcome = token.get('outcome', '').upper()
+            if outcome == 'YES':
+                return token
+
+        # Fallback: first token (legacy behavior)
+        return tokens[0] if tokens else None
+
+    def _extract_market_info(self, market: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Extract relevant information from market data."""
         try:
-            # Get YES token (usually first token)
             tokens = market.get('tokens', [])
             if not tokens:
                 return None
 
-            yes_token = tokens[0]
+            yes_token = self._find_yes_token(tokens)
+            if not yes_token:
+                return None
 
             return {
                 'condition_id': market.get('condition_id'),
@@ -128,25 +137,18 @@ class PolymarketScanner:
             return None
 
     async def get_market_orderbook(self, token_id: str) -> Optional[Dict[str, Any]]:
-        """Get orderbook for a specific token.
-
-        Args:
-            token_id: Token ID to query
-
-        Returns:
-            Orderbook data
-        """
+        """Get orderbook for a specific token."""
         try:
-            async with aiohttp.ClientSession() as session:
-                url = f"{self.api_base}/book"
-                params = {"token_id": token_id}
+            session = await self._get_session()
+            url = f"{self.api_base}/book"
+            params = {"token_id": token_id}
 
-                async with session.get(url, params=params) as resp:
-                    if resp.status != 200:
-                        return None
+            async with session.get(url, params=params) as resp:
+                if resp.status != 200:
+                    return None
 
-                    orderbook = await resp.json()
-                    return orderbook
+                orderbook = await resp.json()
+                return orderbook
 
         except Exception as e:
             logger.error(f"Error fetching orderbook: {e}")
