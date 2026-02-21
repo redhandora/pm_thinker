@@ -1,8 +1,12 @@
 """Position management with stop-loss and take-profit logic."""
+import asyncio
 from typing import Dict, Optional, Any
 from dataclasses import dataclass, field
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from loguru import logger
+
+# Force close positions this many seconds before market ends
+TIME_EXIT_BUFFER = 60
 
 
 @dataclass
@@ -14,6 +18,7 @@ class Position:
     signal_price: float  # BTC price when signal triggered
     entry_time: float
     stop_loss_price: float
+    market_end_time: Optional[str] = None  # ISO format end time
     take_profit_price: float = 0.88
     partial_exit_done: bool = False
 
@@ -47,6 +52,7 @@ class PositionManager:
         self.positions: Dict[str, Position] = {}
         self.closed_positions = []
         self.total_pnl = 0.0
+        self._lock = asyncio.Lock()
 
         # Daily loss tracking
         self._daily_pnl = 0.0
@@ -92,7 +98,8 @@ class PositionManager:
         token_id: str,
         entry_price: float,
         amount: float,
-        signal_price: float
+        signal_price: float,
+        market_end_time: Optional[str] = None
     ):
         """Add a new position.
 
@@ -112,7 +119,8 @@ class PositionManager:
             signal_price=signal_price,
             entry_time=datetime.now().timestamp(),
             stop_loss_price=stop_loss_price,
-            take_profit_price=self.take_profit
+            take_profit_price=self.take_profit,
+            market_end_time=market_end_time
         )
 
         self.positions[token_id] = position
@@ -139,6 +147,18 @@ class PositionManager:
         Returns:
             Exit reason if position closed, None otherwise
         """
+        async with self._lock:
+            return await self._check_exit_conditions_locked(
+                token_id, current_poly_price, current_btc_price
+            )
+
+    async def _check_exit_conditions_locked(
+        self,
+        token_id: str,
+        current_poly_price: float,
+        current_btc_price: float
+    ) -> Optional[str]:
+        """Exit condition logic (must be called under self._lock)."""
         if token_id not in self.positions:
             return None
 
@@ -197,8 +217,37 @@ class PositionManager:
 
                 return "STOP_LOSS"
 
-        # Time-based exit: Market ending soon (< 1 minute)
-        # This would require market end time tracking
+        # Time-based exit: Force close before market ends
+        if pos.market_end_time and pos.amount > 0:
+            try:
+                end_time = datetime.fromisoformat(pos.market_end_time.replace('Z', '+00:00'))
+                remaining = (end_time - datetime.now(timezone.utc)).total_seconds()
+
+                if remaining < TIME_EXIT_BUFFER:
+                    logger.warning(
+                        f"Time exit triggered: {remaining:.0f}s remaining before market end"
+                    )
+
+                    result = await self.trader.sell_position(
+                        token_id=token_id,
+                        amount=pos.amount,
+                        min_price=current_poly_price * 0.90  # Accept 10% slippage for urgent exit
+                    )
+
+                    if result:
+                        pnl = (current_poly_price - pos.entry_price) * pos.amount
+                        self._record_pnl(pnl)
+
+                        logger.bind(TRADE=True).info(
+                            f"Time exit: PnL = ${pnl:.2f}"
+                        )
+
+                        self.closed_positions.append(pos)
+                        del self.positions[token_id]
+
+                        return "TIME_EXIT"
+            except (ValueError, TypeError):
+                pass  # Invalid end time format, skip time check
 
         return None
 

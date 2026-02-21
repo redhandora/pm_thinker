@@ -115,10 +115,23 @@ class SignalDetector:
 
         # Check if signal conditions met
         if volume_ratio > self.volume_threshold and price_change > self.price_threshold:
-            # Determine direction
-            first_price = prices[0]
+            # Determine direction using VWAP comparison
+            # VWAP of first half vs second half of recent trades
+            recent_list = list(self.recent_trades)
+            mid = len(recent_list) // 2
+            first_half = recent_list[:mid] if mid > 0 else recent_list[:1]
+            second_half = recent_list[mid:]
+
+            def vwap(trades):
+                total_value = sum(t['price'] * t['volume'] for t in trades)
+                total_vol = sum(t['volume'] for t in trades)
+                return total_value / total_vol if total_vol > 0 else 0
+
+            vwap_first = vwap(first_half)
+            vwap_second = vwap(second_half)
             last_price = prices[-1]
-            direction = "BULLISH" if last_price > first_price else "BEARISH"
+
+            direction = "BULLISH" if vwap_second > vwap_first else "BEARISH"
 
             self.last_signal_time = self._latest_trade_time
 

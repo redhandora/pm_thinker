@@ -171,7 +171,8 @@ class ArbitrageBot:
                     token_id=market['token_id'],
                     entry_price=market['current_price'],
                     amount=result.get('size', 0),
-                    signal_price=signal['current_price']
+                    signal_price=signal['current_price'],
+                    market_end_time=market.get('end_time')
                 )
 
                 self.metrics.record_trade(success=True)
