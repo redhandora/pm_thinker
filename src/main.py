@@ -60,7 +60,8 @@ class ArbitrageBot:
                 trader=self.trader,
                 take_profit=config.take_profit,
                 stop_loss_ratio=config.stop_loss_ratio,
-                max_positions=config.max_positions
+                max_positions=config.max_positions,
+                daily_loss_limit=config.daily_loss_limit
             )
         else:
             self.trader = None
@@ -114,9 +115,15 @@ class ArbitrageBot:
             signal: Signal dictionary from detector
         """
         try:
-            # Check if we can open new position
+            # Check if we can open new position (includes daily loss limit check)
             if self.position_manager and not self.position_manager.can_open_position():
-                logger.warning(f"Max positions reached ({self.config.max_positions})")
+                if self.position_manager.is_trading_halted:
+                    logger.warning(
+                        f"Trading halted: daily loss ${self.position_manager.daily_pnl:.2f} "
+                        f"exceeds limit -${self.config.daily_loss_limit:.2f}"
+                    )
+                else:
+                    logger.warning(f"Max positions reached ({self.config.max_positions})")
                 return
 
             # Find active market

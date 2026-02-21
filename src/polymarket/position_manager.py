@@ -1,7 +1,7 @@
 """Position management with stop-loss and take-profit logic."""
 from typing import Dict, Optional, Any
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, date
 from loguru import logger
 
 
@@ -26,7 +26,8 @@ class PositionManager:
         trader,
         take_profit: float = 0.88,
         stop_loss_ratio: float = 0.5,
-        max_positions: int = 3
+        max_positions: int = 3,
+        daily_loss_limit: float = 50.0
     ):
         """Initialize position manager.
 
@@ -35,15 +36,56 @@ class PositionManager:
             take_profit: Take profit price level
             stop_loss_ratio: Stop loss percentage (e.g., 0.5 = 50% retracement)
             max_positions: Maximum concurrent positions
+            daily_loss_limit: Maximum daily loss in USDC before halting trades
         """
         self.trader = trader
         self.take_profit = take_profit
         self.stop_loss_ratio = stop_loss_ratio
         self.max_positions = max_positions
+        self.daily_loss_limit = daily_loss_limit
 
         self.positions: Dict[str, Position] = {}
         self.closed_positions = []
         self.total_pnl = 0.0
+
+        # Daily loss tracking
+        self._daily_pnl = 0.0
+        self._current_date = date.today()
+        self._trading_halted = False
+
+    def _check_daily_reset(self):
+        """Reset daily PnL counter at midnight."""
+        today = date.today()
+        if today != self._current_date:
+            logger.info(f"New day: resetting daily PnL (was ${self._daily_pnl:.2f})")
+            self._daily_pnl = 0.0
+            self._current_date = today
+            self._trading_halted = False
+
+    def _record_pnl(self, pnl: float):
+        """Record PnL and check daily loss limit."""
+        self._check_daily_reset()
+        self.total_pnl += pnl
+        self._daily_pnl += pnl
+
+        if self._daily_pnl <= -self.daily_loss_limit:
+            self._trading_halted = True
+            logger.warning(
+                f"DAILY LOSS LIMIT REACHED: ${self._daily_pnl:.2f} "
+                f"(limit: -${self.daily_loss_limit:.2f}). Trading halted."
+            )
+
+    @property
+    def daily_pnl(self) -> float:
+        """Get current daily PnL."""
+        self._check_daily_reset()
+        return self._daily_pnl
+
+    @property
+    def is_trading_halted(self) -> bool:
+        """Check if trading is halted due to daily loss limit."""
+        self._check_daily_reset()
+        return self._trading_halted
 
     def add_position(
         self,
@@ -120,7 +162,7 @@ class PositionManager:
 
                 # Calculate PnL for this exit
                 pnl = (self.take_profit - pos.entry_price) * sell_amount
-                self.total_pnl += pnl
+                self._record_pnl(pnl)
 
                 logger.bind(TRADE=True).info(
                     f"Partial exit successful: PnL = ${pnl:.2f}"
@@ -143,7 +185,7 @@ class PositionManager:
             if result:
                 # Calculate PnL
                 pnl = (current_poly_price - pos.entry_price) * pos.amount
-                self.total_pnl += pnl
+                self._record_pnl(pnl)
 
                 logger.bind(TRADE=True).info(
                     f"Stop loss exit: PnL = ${pnl:.2f}"
@@ -164,8 +206,10 @@ class PositionManager:
         """Check if new position can be opened.
 
         Returns:
-            True if within position limits
+            True if within position limits and daily loss limit not reached
         """
+        if self.is_trading_halted:
+            return False
         return len(self.positions) < self.max_positions
 
     def get_active_position_count(self) -> int:
