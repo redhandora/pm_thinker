@@ -1,77 +1,74 @@
 # Polymarket Arbitrage Bot
 
-币安信号驱动的 Polymarket 套利系统，通过监听 BTC 价格的放量突破信号，在 Polymarket 的 5 分钟预测市场中执行自动化交易。
+币安信号驱动的 Polymarket 套利系统。监听 BTC 价格放量突破信号，在 Polymarket 5 分钟预测市场中执行自动化交易。
 
-## 功能特性
+## 系统设计
 
-- **实时信号检测**: 监听币安 BTC 交易数据，检测放量突破模式
-- **自动市场扫描**: 自动发现并跟踪 Polymarket 的 5 分钟 BTC 价格预测市场
-- **智能交易执行**: 基于信号强度和市场条件自动执行交易
-- **风险管理**: 内置止损/止盈机制和仓位管理
-- **实时监控**: Rich 终端界面显示实时指标和系统状态
-- **完整日志**: 交易、信号、错误和性能日志分类记录
-
-## 系统架构
+### 数据流
 
 ```
-src/
-├── binance/              # 币安数据源
-│   ├── websocket_client.py   # WebSocket 客户端
-│   └── signal_detector.py    # 信号检测器
-├── polymarket/           # Polymarket 交易
-│   ├── market_scanner.py     # 市场扫描器
-│   ├── trader.py             # 交易执行
-│   └── position_manager.py   # 仓位管理
-├── core/                 # 核心模块
-│   ├── config.py             # 配置管理
-│   ├── logger.py             # 日志系统
-│   ├── metrics.py            # 指标追踪
-│   └── wallet.py             # 钱包安全
-└── main.py               # 主程序
+Binance WebSocket ──→ Signal Detector ──→ Market Scanner ──→ Trader ──→ Position Manager
+     (实时交易流)        (放量突破检测)      (5min市场发现)    (下单执行)    (止损/止盈)
+                              │                                  │
+                         Metrics/Logger                    Risk Controls
 ```
 
-## 安装
+### 核心模块
 
-### 1. 克隆仓库
+| 模块 | 文件 | 职责 |
+|------|------|------|
+| WebSocket 客户端 | `src/binance/websocket_client.py` | 维持币安持久连接，自动重连（5次/30s超时） |
+| 信号检测器 | `src/binance/signal_detector.py` | 双缓冲区算法：60s 基线 + 5s 触发窗口 |
+| 市场扫描器 | `src/polymarket/market_scanner.py` | 每30s扫描 Gamma API，筛选 BTC 5min 市场 |
+| 交易执行器 | `src/polymarket/trader.py` | 基于 py-clob-client 的 GTC 订单管理 |
+| 仓位管理器 | `src/polymarket/position_manager.py` | 止盈(0.88卖50%)、止损(BTC回调50%全平) |
+| 配置管理 | `src/core/config.py` | 三层配置：环境变量 → YAML → 默认值 |
+| 日志系统 | `src/core/logger.py` | 分类日志：trades/signals/errors/performance |
+| 指标追踪 | `src/core/metrics.py` | 实时指标：延迟、价格、PnL、成功率 |
+
+### 信号检测算法
+
+```
+baseline_vol_per_sec = sum(60s历史成交量) / 时间跨度
+recent_vol_per_sec   = sum(5s最近成交量) / 时间跨度
+volume_ratio         = recent / baseline
+
+触发条件: volume_ratio > 2.0 AND price_change > 0.3%
+冷却期: 10秒内不重复触发
+方向: last_price > first_price → BULLISH, 否则 BEARISH
+```
+
+### 交易策略
+
+- **入场**: Polymarket YES token 价格 < 0.75 时买入
+- **止盈**: 价格 ≥ 0.88 时卖出 50%
+- **止损**: BTC 价格从信号价回调超过 50% 时全部平仓
+- **风控**: 最大持仓 3 个，每日亏损上限 50 USDC
+
+## 快速开始
 
 ```bash
-git clone <repository-url>
-cd polymarket-thinker2
-```
-
-### 2. 安装依赖
-
-```bash
+# 安装
 pip install -r requirements.txt
+cp config/.env.example .env  # 编辑填入 POLYGON_RPC_URL 和 PRIVATE_KEY
+
+# 测试模式（不执行真实交易）
+python src/main.py --dry-run
+
+# 生产模式
+python src/main.py
 ```
 
-### 3. 配置环境变量
+## 配置
 
-```bash
-cp config/.env.example .env
-```
-
-编辑 `.env` 文件，填入必要的配置：
-
-```bash
-# Polygon RPC 节点（推荐使用 Alchemy 或 Infura）
-POLYGON_RPC_URL=https://polygon-mainnet.g.alchemy.com/v2/YOUR_API_KEY
-
-# 交易钱包私钥（仅用于测试的小额钱包！）
-PRIVATE_KEY=0x...
-
-# 可选：备用 RPC 节点
-POLYGON_RPC_BACKUP=https://polygon-rpc.com
-```
-
-### 4. 配置参数
-
-编辑 `config/config.yaml` 调整交易参数：
+业务参数在 `config/config.yaml`，敏感信息在 `.env`。
 
 ```yaml
 signal:
   volume_threshold: 2.0      # 成交量倍数阈值
   price_threshold: 0.003     # 价格波动阈值 (0.3%)
+  lookback_seconds: 60       # 基线窗口
+  trigger_window: 5          # 触发窗口（秒）
 
 trading:
   trade_amount: 10           # 每次交易金额（USDC）
@@ -81,204 +78,105 @@ risk:
   daily_loss_limit: 50       # 每日最大亏损（USDC）
 ```
 
-## 使用方法
-
-### 测试模式（推荐首次运行）
+## 测试
 
 ```bash
-python src/main.py --dry-run
+pytest tests/ -v                                    # 全部测试
+pytest tests/test_signal_detector.py -v             # 信号检测器
+pytest tests/test_signal_detector.py::test_xxx -v   # 单个测试
 ```
 
-测试模式会：
-- 连接币安 WebSocket 接收实时数据
-- 检测交易信号
-- 扫描 Polymarket 市场
-- **不执行真实交易**
-
-### 生产模式
-
-```bash
-python src/main.py
-```
-
-⚠️ **警告**: 生产模式会执行真实交易，请确保：
-1. 已在测试模式下验证系统运行正常
-2. 使用专用测试钱包（余额 < 100 USDC）
-3. 理解所有风险
-
-## 安全建议
-
-### 1. 钱包隔离
-
-**永远不要使用主钱包！** 创建专用测试钱包：
-
-```bash
-# 检查钱包余额
-python -c "from web3 import Web3; w3 = Web3(Web3.HTTPProvider('YOUR_RPC_URL')); print(w3.eth.get_balance('YOUR_ADDRESS'))"
-```
-
-### 2. 私钥加密（可选）
-
-```bash
-python src/core/wallet.py
-```
-
-按提示加密私钥，然后在 `.env` 中使用加密密钥。
-
-### 3. RPC 节点选择
-
-推荐使用付费专用节点以获得最佳性能：
-
-- **Alchemy** ($49/月): 330 请求/秒
-- **Infura** ($50/月): 100 请求/秒
-- **QuickNode** ($49/月): 专用端点
-
-## 监控与日志
-
-### 实时监控
-
-运行时会显示实时终端界面，包括：
-- Binance 连接状态和 BTC 价格
-- Polymarket 市场价格
-- 信号检测统计
-- 交易执行记录
-- 实时 PnL
-
-### 日志文件
+## 日志
 
 ```
 logs/
 ├── trades.log          # 交易记录
-├── signals.log         # 信号触发记录
-├── errors.log          # 错误日志
+├── signals.log         # 信号触发
+├── errors.log          # 错误
 └── performance.log     # 性能指标
 ```
 
-查看实时日志：
+## 开发计划
 
-```bash
-tail -f logs/trades.log
-tail -f logs/signals.log
-```
+### Phase 1: 基础设施 ✅
+- [x] 项目结构搭建
+- [x] 币安 WebSocket 客户端
+- [x] 信号检测器
+- [x] 配置管理和日志系统
 
-## 测试
+### Phase 2: Polymarket 集成 ✅
+- [x] 集成 py-clob-client
+- [x] 市场扫描器
+- [x] 交易执行逻辑
 
-运行单元测试：
+### Phase 3: 风控与测试 🔧（修复中）
+- [x] 仓位管理系统
+- [x] 止损止盈逻辑（有 bug，见下方问题追踪）
+- [x] 单元测试
+- [ ] 每日亏损限制执行
+- [ ] 集成测试
 
-```bash
-pytest tests/ -v
-```
+### Phase 4: 优化与部署
+- [x] 实时监控 UI
+- [ ] 性能优化
+- [ ] 生产环境部署
 
-测试信号检测器：
-
-```bash
-pytest tests/test_signal_detector.py -v
-```
-
-## 工作原理
-
-### 1. 信号检测
-
-系统监听币安 BTC 交易数据，检测以下条件：
-
-- **放量突破**: 最近 5 秒成交量 > 过去 60 秒平均成交量的 2 倍
-- **价格波动**: 价格变化 > 0.3%
-- **方向判断**: 根据价格趋势判断多空方向
-
-### 2. 市场匹配
-
-检测到信号后，系统会：
-
-1. 扫描 Polymarket 查找活跃的 5 分钟 BTC 价格预测市场
-2. 验证市场流动性和价格条件
-3. 检查当前仓位限制
-
-### 3. 交易执行
-
-满足条件时执行交易：
-
-- **入场**: 价格 < 0.75 时买入 YES token
-- **止盈**: 价格达到 0.88 时卖出 50%
-- **止损**: BTC 价格回调超过 50% 时全部平仓
-
-### 4. 风险控制
-
-- 最大同时持仓数限制
-- 每日亏损上限
-- 滑点保护
-- 流动性检查
-
-## 性能优化
-
-### 降低延迟
-
-1. **使用专用 RPC 节点**: 避免公共节点的速率限制
-2. **WebSocket 连接**: 实时数据流，无轮询延迟
-3. **异步处理**: 并发处理多个任务
-
-### 提高成功率
-
-1. **调整信号参数**: 根据回测结果优化阈值
-2. **增加流动性检查**: 避免滑点过大
-3. **时间窗口优化**: 在市场开始后 1-2 分钟入场
-
-## 常见问题
-
-### Q: 为什么没有检测到信号？
-
-A: 检查以下几点：
-- 币安 WebSocket 是否正常连接（查看终端状态）
-- 信号阈值是否过高（尝试降低 `volume_threshold`）
-- 市场波动是否足够（需要明显的价格波动）
-
-### Q: 为什么找不到 Polymarket 市场？
-
-A: 可能原因：
-- 当前没有活跃的 5 分钟 BTC 市场
-- 市场已接近结束（< 10 分钟）
-- API 连接问题
-
-### Q: 交易执行失败怎么办？
-
-A: 检查：
-- 钱包 USDC 余额是否充足
-- RPC 节点是否正常响应
-- 私钥配置是否正确
-- 查看 `logs/errors.log` 获取详细错误信息
-
-## 风险提示
-
-⚠️ **重要警告**:
-
-1. **市场风险**: 预测市场价格可能与预期不符
-2. **技术风险**: WebSocket 断连、RPC 故障可能导致错过交易
-3. **滑点风险**: 流动性不足可能导致实际成交价格偏离
-4. **时间风险**: 信号到执行的延迟可能影响收益
-5. **资金风险**: 仅使用可承受损失的资金
-
-**建议**:
-- 从小额开始（10-50 USDC）
-- 持续监控系统运行
-- 定期检查日志和性能
-- 设置合理的止损限制
-
-## 开发路线图
-
+### 未来路线图
 - [ ] 回测系统
-- [ ] 多市场支持（ETH, SOL 等）
+- [ ] 多市场支持（ETH, SOL）
 - [ ] 机器学习信号优化
 - [ ] Telegram 通知
 - [ ] Web 监控面板
-- [ ] 策略回测框架
 
-## 贡献
+---
 
-欢迎提交 Issue 和 Pull Request！
+## 已知问题追踪
+
+> 以下问题在 code review 中发现。按优先级排列，修复后记录对应 commit ID。
+
+### P0 — 致命问题（系统无法正常工作）
+
+| # | 问题 | 文件 | 影响 | 状态 | Commit |
+|---|------|------|------|------|--------|
+| 1 | 止损公式偏差 100 倍：`signal_price * (1 - ratio/100)` 导致 0.5% 就触发，而非 50% | `position_manager.py:64` | 风控完全失效 | ⬜ 待修复 | — |
+| 2 | sync/async 不匹配：`ClobClient` 是同步 API，但所有方法用 `await` 调用，运行时 TypeError | `trader.py` | 交易功能无法运行 | ⬜ 待修复 | — |
+| 3 | 每日亏损限制未实现：`daily_loss_limit` 只在 config 中定义，代码中无任何检查或执行逻辑 | `main.py`, `position_manager.py` | 风控缺失 | ⬜ 待修复 | — |
+
+### P1 — 严重问题（会导致崩溃或资源泄漏）
+
+| # | 问题 | 文件 | 影响 | 状态 | Commit |
+|---|------|------|------|------|--------|
+| 4 | `display_task` 关闭时未取消，`finally` 块只取消了 `market_scan_task` | `main.py:290-295` | 进程无法正常退出 | ⬜ 待修复 | — |
+| 5 | 时区处理 bug：`datetime.now(end_time.tzinfo)` 当 tzinfo=None 时抛 TypeError | `market_scanner.py:88` | 市场扫描崩溃 | ⬜ 待修复 | — |
+| 6 | 所有 API 调用无超时保护，无订单状态确认轮询 | `trader.py` | API 挂起导致整个 bot 冻结 | ⬜ 待修复 | — |
+
+### P2 — 中等问题（影响准确性或性能）
+
+| # | 问题 | 文件 | 影响 | 状态 | Commit |
+|---|------|------|------|------|--------|
+| 7 | 时间源不一致：trade_history 用 Binance 时间戳，cooldown 用 `time.time()` | `signal_detector.py` | 信号窗口计算偏差 | ⬜ 待修复 | — |
+| 8 | YES token 假设：`tokens[0]` 不一定是 YES token | `market_scanner.py:113` | 可能买错方向 | ⬜ 待修复 | — |
+| 9 | aiohttp Session 未复用：每次 API 调用创建新 session | `market_scanner.py` | 性能浪费 | ⬜ 待修复 | — |
+| 10 | 市场时间窗口过宽：`0 < time_diff < 600` 包含即将到期的市场 | `market_scanner.py:92` | 来不及交易 | ⬜ 待修复 | — |
+
+### P3 — 改进项（提升质量）
+
+| # | 问题 | 文件 | 影响 | 状态 | Commit |
+|---|------|------|------|------|--------|
+| 11 | 信号方向判断脆弱：仅比较首尾价格，应使用 VWAP | `signal_detector.py` | 方向判断不准 | ⬜ 待修复 | — |
+| 12 | 缺少时间退出策略：市场到期前应强制平仓 | `position_manager.py` | 到期风险 | ⬜ 待修复 | — |
+| 13 | PositionManager 无并发保护：多 async 上下文读写 positions 字典 | `position_manager.py` | 潜在竞态条件 | ⬜ 待修复 | — |
+
+---
+
+## 风险提示
+
+本软件仅供教育和研究目的。使用本软件进行交易的所有风险由用户自行承担。
+
+- 仅使用可承受损失的资金
+- 从小额开始（10-50 USDC）
+- 使用专用测试钱包，永远不要使用主钱包
 
 ## 许可证
 
 MIT License
-
-## 免责声明
-
-本软件仅供教育和研究目的。使用本软件进行交易的所有风险由用户自行承担。作者不对任何损失负责。
