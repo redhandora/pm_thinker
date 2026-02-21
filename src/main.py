@@ -282,6 +282,7 @@ class ArbitrageBot:
             stream_type=self.config.binance_stream_type
         )
 
+        display_task = None
         try:
             with Live(self.generate_display(), refresh_per_second=1, console=console) as live:
                 async def update_display():
@@ -298,8 +299,10 @@ class ArbitrageBot:
             logger.info("Shutting down...")
         finally:
             self.running = False
-            await ws_client.disconnect()
+            if display_task is not None:
+                display_task.cancel()
             market_scan_task.cancel()
+            await ws_client.disconnect()
 
             logger.info("Bot stopped")
             logger.info(f"Final metrics: {self.metrics.to_dict()}")

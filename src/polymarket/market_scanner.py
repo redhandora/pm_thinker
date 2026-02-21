@@ -1,7 +1,7 @@
 """Polymarket market scanner for BTC 5-minute prediction markets."""
 import aiohttp
 from typing import Optional, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from loguru import logger
 
 
@@ -85,7 +85,7 @@ class PolymarketScanner:
                 return False
 
             end_time = datetime.fromisoformat(end_date_str.replace('Z', '+00:00'))
-            now = datetime.now(end_time.tzinfo)
+            now = datetime.now(timezone.utc)
             time_diff = (end_time - now).total_seconds()
 
             # Market should end in 0-10 minutes
