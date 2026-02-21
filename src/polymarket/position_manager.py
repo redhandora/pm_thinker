@@ -61,7 +61,7 @@ class PositionManager:
             signal_price: BTC price when signal triggered
         """
         # Calculate stop loss based on signal price
-        stop_loss_price = signal_price * (1 - self.stop_loss_ratio / 100)
+        stop_loss_price = signal_price * (1 - self.stop_loss_ratio)
 
         position = Position(
             token_id=token_id,
