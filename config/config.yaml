@@ -1,0 +1,28 @@
+# 币安配置
+binance:
+  symbol: "btcusdt"
+  stream_type: "aggTrade"  # 或 "kline_1m"
+
+# 信号检测参数
+signal:
+  volume_threshold: 2.0      # 成交量倍数
+  price_threshold: 0.003     # 价格波动阈值 (0.3%)
+  lookback_seconds: 60       # 回看时间窗口
+  trigger_window: 5          # 触发窗口（秒）
+
+# Polymarket 配置
+polymarket:
+  chain_id: 137              # Polygon Mainnet
+  max_entry_price: 0.75      # 最高买入价
+  take_profit: 0.88          # 止盈价
+  stop_loss_ratio: 0.5       # 止损比例（50%）
+
+# 交易配置
+trading:
+  trade_amount: 10           # 每次交易金额（USDC）
+  max_slippage: 0.02         # 最大滑点 (2%)
+
+# 风险控制
+risk:
+  max_positions: 3           # 最大同时持仓数
+  daily_loss_limit: 50       # 每日最大亏损（USDC）
